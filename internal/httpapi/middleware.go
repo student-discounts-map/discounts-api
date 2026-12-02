@@ -73,7 +73,7 @@ func recoverPanics(logger *slog.Logger, next http.Handler) http.Handler {
 			}
 
 			w.Header().Del("Content-Length")
-			writeJSON(logger, w, http.StatusInternalServerError, `{"error":"внутренняя ошибка сервера"}`)
+			writeError(logger, w, http.StatusInternalServerError, "")
 		}()
 
 		next.ServeHTTP(rec, r)
