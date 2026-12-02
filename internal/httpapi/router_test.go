@@ -27,7 +27,7 @@ func TestHealth(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
 
-	NewRouter(slog.New(slog.DiscardHandler)).ServeHTTP(rec, req)
+	NewRouter(discardLogger, testConfig()).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("код ответа: получили %d, ожидали %d", rec.Code, http.StatusOK)
@@ -54,7 +54,7 @@ func TestRoutingErrors(t *testing.T) {
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest(tc.method, tc.path, nil)
 
-			NewRouter(slog.New(slog.DiscardHandler)).ServeHTTP(rec, req)
+			NewRouter(discardLogger, testConfig()).ServeHTTP(rec, req)
 
 			if rec.Code != tc.wantStatus {
 				t.Fatalf("код ответа: получили %d, ожидали %d", rec.Code, tc.wantStatus)
@@ -74,7 +74,7 @@ func TestRequestLog(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/unknown?token=secret", nil)
 
-	NewRouter(slog.New(slog.NewTextHandler(&logs, nil))).ServeHTTP(rec, req)
+	NewRouter(slog.New(slog.NewTextHandler(&logs, nil)), testConfig()).ServeHTTP(rec, req)
 
 	for _, want := range []string{"method=GET", "path=/unknown", "status=404"} {
 		if !strings.Contains(logs.String(), want) {

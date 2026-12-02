@@ -3,6 +3,9 @@ package httpapi
 import (
 	"log/slog"
 	"net/http"
+	"time"
+
+	"github.com/student-discounts-map/discounts-api/internal/config"
 )
 
 type statusProbe struct {
@@ -22,12 +25,19 @@ func (p *statusProbe) Write(body []byte) (int, error) {
 	return len(body), nil
 }
 
-func NewRouter(logger *slog.Logger) http.Handler {
+func NewRouter(logger *slog.Logger, cfg config.Config) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(logger, w, http.StatusOK, map[string]string{"status": "ok"})
 	})
-	return logRequests(logger, recoverPanics(logger, jsonRoutingErrors(logger, mux)))
+
+	var handler http.Handler = jsonRoutingErrors(logger, mux)
+	handler = limitBody(logger, cfg.MaxBodyBytes, handler)
+	handler = rateLimit(logger, newRateLimiter(cfg.RateLimitPerMinute, time.Minute), handler)
+	handler = recoverPanics(logger, handler)
+	handler = cors(logger, cfg.CORSAllowedOrigins, handler)
+	handler = securityHeaders(handler)
+	return logRequests(logger, handler)
 }
 
 func jsonRoutingErrors(logger *slog.Logger, mux *http.ServeMux) http.Handler {
