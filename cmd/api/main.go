@@ -12,6 +12,7 @@ import (
 
 	"github.com/student-discounts-map/discounts-api/internal/config"
 	"github.com/student-discounts-map/discounts-api/internal/httpapi"
+	"github.com/student-discounts-map/discounts-api/internal/places"
 )
 
 func main() {
@@ -30,7 +31,7 @@ func run(logger *slog.Logger) error {
 
 	server := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           httpapi.NewRouter(logger, cfg),
+		Handler:           httpapi.NewRouter(logger, cfg, places.NewSampleStore()),
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
 		MaxHeaderBytes:    16 << 10,
 		ReadHeaderTimeout: 5 * time.Second,

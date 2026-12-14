@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/student-discounts-map/discounts-api/internal/config"
+	"github.com/student-discounts-map/discounts-api/internal/places"
 )
 
 type statusProbe struct {
@@ -25,11 +26,12 @@ func (p *statusProbe) Write(body []byte) (int, error) {
 	return len(body), nil
 }
 
-func NewRouter(logger *slog.Logger, cfg config.Config) http.Handler {
+func NewRouter(logger *slog.Logger, cfg config.Config, placeStore places.Store) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(logger, w, http.StatusOK, map[string]string{"status": "ok"})
 	})
+	mux.Handle("GET /api/v1/places", listPlaces(logger, placeStore))
 
 	var handler http.Handler = jsonRoutingErrors(logger, mux)
 	handler = limitBody(logger, cfg.MaxBodyBytes, handler)
