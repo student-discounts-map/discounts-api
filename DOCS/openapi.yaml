@@ -2,11 +2,23 @@ openapi: 3.0.3
 info:
   title: Student Discounts Map API
   version: 1.0.0
-  description: ''
+  description: |
+    API карты студенческих скидок с пользовательским контентом.
+
+    Вход выполняется через сессионную cookie session_id. Изменяющие запросы принимаются только с разрешенных сайтов, это проверяется по заголовку Origin.
+
+    Роли: guest (без входа), user, org_rep, moderator, admin.
+
+    Все ошибки возвращаются в формате Error: поля code и message.
+
+    Списки принимают параметры limit и offset, общее число записей возвращается в заголовке X-Total-Count.
 
 servers:
   - url: http://localhost:8080/api/v1
     description: Локальный сервер (Docker Compose)
+
+security:
+  - SessionCookie: []
 
 tags:
   - name: Auth
@@ -26,7 +38,96 @@ components:
       type: apiKey
       in: cookie
       name: session_id
-      description: Сессионная куки из Redis (HttpOnly, Secure, SameSite=Lax)
+      description: Сессионная cookie из Redis (HttpOnly, Secure, SameSite=Lax)
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    Limit:
+      name: limit
+      in: query
+      description: Сколько записей вернуть
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 50
+    Offset:
+      name: offset
+      in: query
+      description: Сколько записей пропустить
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+
+  headers:
+    TotalCount:
+      description: Общее число записей без учета limit и offset
+      schema:
+        type: integer
+    RetryAfter:
+      description: Через сколько секунд можно повторить запрос
+      schema:
+        type: integer
+
+  responses:
+    BadRequest:
+      description: Некорректный запрос (BAD_REQUEST)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: Нужно войти в аккаунт (UNAUTHORIZED)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: Недостаточно прав (FORBIDDEN)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: Объект не найден (NOT_FOUND)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Conflict:
+      description: Конфликт с текущим состоянием данных (CONFLICT)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    PayloadTooLarge:
+      description: Запрос слишком большой (PAYLOAD_TOO_LARGE)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    TooManyRequests:
+      description: Слишком много запросов (TOO_MANY_REQUESTS)
+      headers:
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    InternalError:
+      description: Внутренняя ошибка сервера (INTERNAL_ERROR) или другая ошибка
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
 
   schemas:
     Error:
@@ -35,6 +136,16 @@ components:
       properties:
         code:
           type: string
+          enum:
+            - BAD_REQUEST
+            - UNAUTHORIZED
+            - FORBIDDEN
+            - NOT_FOUND
+            - METHOD_NOT_ALLOWED
+            - CONFLICT
+            - PAYLOAD_TOO_LARGE
+            - TOO_MANY_REQUESTS
+            - INTERNAL_ERROR
           example: FORBIDDEN
         message:
           type: string
@@ -55,6 +166,10 @@ components:
           maximum: 180
           example: 30.3728
 
+    Category:
+      type: string
+      enum: [food, coffee, entertainment, clothing, education, sports, other]
+
     User:
       type: object
       properties:
@@ -74,9 +189,6 @@ components:
         status:
           type: string
           enum: [active, banned]
-        trust_score:
-          type: integer
-          example: 10
 
     Discount:
       type: object
@@ -118,8 +230,7 @@ components:
           type: string
           example: Кофейня у Политеха
         category:
-          type: string
-          enum: [food, coffee, entertainment, clothing, education, sports, other]
+          $ref: '#/components/schemas/Category'
         address:
           type: string
           example: ул. Политехническая, 67
@@ -143,8 +254,7 @@ components:
         name:
           type: string
         category:
-          type: string
-          enum: [food, coffee, entertainment, clothing, education, sports, other]
+          $ref: '#/components/schemas/Category'
         address:
           type: string
         location:
@@ -170,6 +280,7 @@ components:
     CreateDiscount:
       type: object
       required: [title, conditions, valid_from]
+      additionalProperties: false
       properties:
         title:
           type: string
@@ -196,14 +307,14 @@ components:
     CreatePlace:
       type: object
       required: [name, category, address, location]
+      additionalProperties: false
       properties:
         name:
           type: string
           minLength: 2
           maxLength: 120
         category:
-          type: string
-          enum: [food, coffee, entertainment, clothing, education, sports, other]
+          $ref: '#/components/schemas/Category'
         address:
           type: string
           minLength: 5
@@ -219,18 +330,57 @@ components:
         discount:
           $ref: '#/components/schemas/CreateDiscount'
 
-    CreateReport:
+    CheckDuplicates:
       type: object
-      required: [reason]
+      required: [name, location]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 120
+        address:
+          type: string
+          maxLength: 255
+        location:
+          $ref: '#/components/schemas/Coords'
+
+    DuplicateCandidate:
+      type: object
+      description: Похожее место, которое уже есть в каталоге
       properties:
         place_id:
           type: string
           format: uuid
-          nullable: true
+        name:
+          type: string
+        address:
+          type: string
+        distance_m:
+          type: integer
+          minimum: 0
+          description: Расстояние до проверяемой точки в метрах
+        name_similarity:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Схожесть названий от 0 до 1
+        status:
+          type: string
+          enum: [pending, approved]
+
+    CreateReport:
+      type: object
+      description: Нужно указать ровно одно из полей place_id или discount_id
+      required: [reason]
+      additionalProperties: false
+      properties:
+        place_id:
+          type: string
+          format: uuid
         discount_id:
           type: string
           format: uuid
-          nullable: true
         reason:
           type: string
           enum: [place_closed, discount_expired, fake_info, duplicate, bad_media]
@@ -238,6 +388,19 @@ components:
           type: string
           maxLength: 500
           nullable: true
+      oneOf:
+        - required: [place_id]
+        - required: [discount_id]
+
+    MediaFile:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        scan_status:
+          type: string
+          enum: [pending, clean, rejected]
 
     Submission:
       type: object
@@ -260,9 +423,42 @@ components:
           type: string
           format: date-time
 
+    StatusChange:
+      type: object
+      properties:
+        status:
+          type: string
+          description: Статус заявки после этого действия
+        comment:
+          type: string
+          nullable: true
+          description: Причина решения или комментарий
+        actor_role:
+          type: string
+          enum: [user, org_rep, moderator, admin]
+        created_at:
+          type: string
+          format: date-time
+
+    SubmissionDetail:
+      allOf:
+        - $ref: '#/components/schemas/Submission'
+        - type: object
+          properties:
+            data:
+              type: object
+              additionalProperties: true
+              description: Содержимое заявки
+            history:
+              type: array
+              description: История статусов от старых к новым
+              items:
+                $ref: '#/components/schemas/StatusChange'
+
     CreateChangeRequest:
       type: object
       required: [changes]
+      additionalProperties: false
       properties:
         comment:
           type: string
@@ -270,11 +466,12 @@ components:
         changes:
           type: object
           description: Поля карточки, которые представитель хочет обновить
+          additionalProperties: false
           properties:
             name:
               type: string
             category:
-              type: string
+              $ref: '#/components/schemas/Category'
             address:
               type: string
             location:
@@ -285,9 +482,27 @@ components:
                 type: string
                 format: uuid
 
+    CreateOrgRepRequest:
+      type: object
+      required: [place_id, proof_contact]
+      additionalProperties: false
+      properties:
+        place_id:
+          type: string
+          format: uuid
+        proof_contact:
+          type: string
+          maxLength: 255
+          example: manager@coffee-polytech.ru
+
+    ModerationItemType:
+      type: string
+      enum: [place, discount, change_request, org_rep_request, report]
+
     ModerationDecision:
       type: object
       required: [decision]
+      additionalProperties: false
       properties:
         decision:
           type: string
@@ -300,6 +515,7 @@ components:
     ReportResolve:
       type: object
       required: [action]
+      additionalProperties: false
       properties:
         action:
           type: string
@@ -315,8 +531,7 @@ components:
           type: string
           format: uuid
         type:
-          type: string
-          enum: [place, discount, change_request, org_rep_request, report]
+          $ref: '#/components/schemas/ModerationItemType'
         status:
           type: string
         author_id:
@@ -330,6 +545,17 @@ components:
         data:
           type: object
           additionalProperties: true
+
+    ModerationItemDetail:
+      allOf:
+        - $ref: '#/components/schemas/QueueItem'
+        - type: object
+          properties:
+            history:
+              type: array
+              description: История статусов и решений от старых к новым
+              items:
+                $ref: '#/components/schemas/StatusChange'
 
     AuditLog:
       type: object
@@ -356,6 +582,7 @@ components:
           description: "Снимок изменений: было -> стало"
         ip_address:
           type: string
+          description: Возвращается только роли admin
         created_at:
           type: string
           format: date-time
@@ -363,8 +590,10 @@ components:
 paths:
   /auth/register:
     post:
+      operationId: register
       tags: [Auth]
-      summary: "Регистрация по email и паролю (лимит: 5/мин)"
+      summary: "Регистрация по email и паролю (лимит: 5 в минуту)"
+      security: []
       requestBody:
         required: true
         content:
@@ -372,13 +601,16 @@ paths:
             schema:
               type: object
               required: [email, password]
+              additionalProperties: false
               properties:
                 email:
                   type: string
                   format: email
+                  maxLength: 254
                 password:
                   type: string
                   minLength: 8
+                  maxLength: 128
       responses:
         '201':
           description: Created
@@ -386,15 +618,21 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '409':
-          description: Conflict
+          $ref: '#/components/responses/Conflict'
         '429':
-          description: Too Many Requests
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
 
   /auth/login:
     post:
+      operationId: login
       tags: [Auth]
-      summary: "Вход по email и паролю (выдаёт session_id в cookie)"
+      summary: "Вход по email и паролю (выдает session_id в cookie)"
+      security: []
       requestBody:
         required: true
         content:
@@ -402,31 +640,46 @@ paths:
             schema:
               type: object
               required: [email, password]
+              additionalProperties: false
               properties:
                 email:
                   type: string
                   format: email
+                  maxLength: 254
                 password:
                   type: string
+                  maxLength: 128
       responses:
         '200':
           description: OK
+          headers:
+            Set-Cookie:
+              description: Сессионная cookie session_id
+              schema:
+                type: string
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
-          description: Unauthorized
+          $ref: '#/components/responses/Unauthorized'
         '429':
-          description: Too Many Requests
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
 
   /auth/vk/start:
     get:
+      operationId: vkStart
       tags: [Auth]
       summary: Получить ссылку для входа через VK ID
+      description: Сервер создает state и параметры PKCE и хранит их до завершения входа.
+      security: []
       responses:
         '200':
-          description: OK (cсылка на авторизацию VK ID)
+          description: OK (ссылка на авторизацию VK ID)
           content:
             application/json:
               schema:
@@ -435,11 +688,18 @@ paths:
                   auth_url:
                     type: string
                     format: uri
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
 
   /auth/vk/callback:
     post:
+      operationId: vkCallback
       tags: [Auth]
       summary: Завершить вход через VK ID
+      description: Сервер сверяет state с сохраненным значением и обменивает code на данные пользователя.
+      security: []
       requestBody:
         required: true
         content:
@@ -447,6 +707,7 @@ paths:
             schema:
               type: object
               required: [code, state, device_id]
+              additionalProperties: false
               properties:
                 code:
                   type: string
@@ -457,23 +718,40 @@ paths:
       responses:
         '200':
           description: OK
+          headers:
+            Set-Cookie:
+              description: Сессионная cookie session_id
+              schema:
+                type: string
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
-          description: Unauthorized (ошибка проверки кода VK ID)
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
 
   /auth/logout:
     post:
+      operationId: logout
       tags: [Auth]
       summary: Выход (удаляет сессию из Redis)
       responses:
         '204':
           description: No Content
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        default:
+          $ref: '#/components/responses/InternalError'
 
   /users/me:
     get:
+      operationId: getMe
       tags: [Auth]
       summary: Текущий пользователь и его роль
       responses:
@@ -484,42 +762,68 @@ paths:
               schema:
                 $ref: '#/components/schemas/User'
         '401':
-          description: Unauthorized
+          $ref: '#/components/responses/Unauthorized'
+        default:
+          $ref: '#/components/responses/InternalError'
 
   /places:
     get:
+      operationId: listPlaces
       tags: [Places]
       summary: Список одобренных мест для карты и поиска
+      description: Доступно гостю. Возвращаются только места со статусом approved.
+      security: []
       parameters:
         - name: bbox
           in: query
           description: Границы экрана карты "minLng,minLat,maxLng,maxLat"
           schema:
             type: string
+            pattern: '^-?\d+(\.\d+)?(,-?\d+(\.\d+)?){3}$'
             example: "30.20,59.85,30.45,60.05"
         - name: category
           in: query
           schema:
-            type: string
+            $ref: '#/components/schemas/Category'
         - name: q
           in: query
           description: Поиск по названию или адресу
           schema:
             type: string
+            maxLength: 100
+        - name: limit
+          in: query
+          description: Сколько записей вернуть
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 200
+        - $ref: '#/components/parameters/Offset'
       responses:
         '200':
           description: OK (места на карте status = approved)
+          headers:
+            X-Total-Count:
+              $ref: '#/components/headers/TotalCount'
           content:
             application/json:
               schema:
                 type: array
                 items:
                   $ref: '#/components/schemas/PlaceShort'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
 
     post:
+      operationId: createPlace
       tags: [UGC]
       summary: "Предложить новое место (попадает в очередь модерации)"
-      description: "RBAC: авторизованный пользователь. Проверяет дубликаты по координатам."
+      description: "Доступ: любой вошедший пользователь. Перед созданием проверяются дубликаты по названию и координатам, при совпадении возвращается 409."
       requestBody:
         required: true
         content:
@@ -533,24 +837,58 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PlaceFull'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
-          description: Unauthorized 
+          $ref: '#/components/responses/Unauthorized'
         '409':
-          description: Conflict
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '429':
-          description: Too Many Requests
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
+
+  /places/check-duplicates:
+    post:
+      operationId: checkDuplicates
+      tags: [UGC]
+      summary: Проверить возможные дубликаты до создания места
+      description: "Доступ: любой вошедший пользователь. Возвращает похожие места поблизости, пустой список означает, что дубликатов нет."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckDuplicates'
+      responses:
+        '200':
+          description: OK (список возможных дубликатов)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DuplicateCandidate'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
 
   /places/{id}:
     get:
+      operationId: getPlace
       tags: [Places]
       summary: Карточка места со скидками и проверенными фото
+      description: Доступно гостю.
+      security: []
       parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
+        - $ref: '#/components/parameters/Id'
       responses:
         '200':
           description: OK (подробности места)
@@ -559,19 +897,20 @@ paths:
               schema:
                 $ref: '#/components/schemas/PlaceFull'
         '404':
-          description: Not Found
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
 
   /places/{id}/discounts:
     post:
+      operationId: createDiscount
       tags: [UGC]
       summary: Добавить скидку к месту (на модерацию)
+      description: "Доступ: любой вошедший пользователь."
       parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
+        - $ref: '#/components/parameters/Id'
       requestBody:
         required: true
         content:
@@ -585,13 +924,55 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Discount'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
-          description: Unauthorized 
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
+
+  /places/{id}/change-requests:
+    post:
+      operationId: createChangeRequest
+      tags: [Representative]
+      summary: Предложить изменение карточки места
+      description: "Доступ: org_rep, только подтвержденный представитель этого места. Правки уходят модератору."
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateChangeRequest'
+      responses:
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
 
   /media/upload:
     post:
+      operationId: uploadMedia
       tags: [UGC]
       summary: Загрузить фото
+      description: "Доступ: любой вошедший пользователь. Тип и размер файла проверяются на сервере, фото публикуется только после проверки (scan_status = clean)."
       requestBody:
         required: true
         content:
@@ -606,10 +987,27 @@ paths:
       responses:
         '201':
           description: Created (scan_status = pending)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MediaFile'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
+
   /reports:
     post:
+      operationId: createReport
       tags: [UGC]
       summary: Отправить жалобу на место или скидку (только авторизованные)
+      description: Повторная жалоба от того же пользователя на тот же объект возвращает 409.
       requestBody:
         required: true
         content:
@@ -619,112 +1017,171 @@ paths:
       responses:
         '201':
           description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
-          description: Unauthorized
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '429':
-          description: Too Many Requests
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
 
   /users/me/submissions:
     get:
+      operationId: listMySubmissions
       tags: [UGC]
       summary: Мои заявки и статусы их проверки
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
       responses:
         '200':
           description: Список заявок текущего пользователя
+          headers:
+            X-Total-Count:
+              $ref: '#/components/headers/TotalCount'
           content:
             application/json:
               schema:
                 type: array
                 items:
                   $ref: '#/components/schemas/Submission'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        default:
+          $ref: '#/components/responses/InternalError'
 
-  /org-representatives/requests:
-    post:
-      tags: [Representative]
-      summary: Запросить роль представителя организации
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [place_id, proof_contact]
-              properties:
-                place_id:
-                  type: string
-                  format: uuid
-                proof_contact:
-                  type: string
-                  example: manager@coffee-polytech.ru
-      responses:
-        '201':
-          description: Created
-
-  /places/{id}/change-requests:
-    post:
-      tags: [Representative]
-      summary: Предложить изменение карточки места
-      description: "Только подтверждённый представитель этого места. Правки уходят модератору."
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreateChangeRequest'
-      responses:
-        '201':
-          description: Created
-        '403':
-          description: Forbidden (не представитель организации)
-
-  /moderation/queue:
+  /users/me/submissions/{id}:
     get:
-      tags: [Moderation]
-      summary: Очередь модерации (заявки, правки, жалобы)
-      description: "RBAC: moderator, admin"
+      operationId: getMySubmission
+      tags: [UGC]
+      summary: Моя заявка с историей статусов
+      description: Чужая заявка возвращает 404.
       parameters:
-        - name: type
-          in: query
-          schema:
-            type: string
-            enum: [place, discount, change_request, org_rep_request, report]
+        - $ref: '#/components/parameters/Id'
       responses:
         '200':
           description: OK
           content:
             application/json:
               schema:
+                $ref: '#/components/schemas/SubmissionDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/InternalError'
+
+  /org-representatives/requests:
+    post:
+      operationId: requestOrgRepresentative
+      tags: [Representative]
+      summary: Запросить роль представителя организации
+      description: "Доступ: user. Заявку рассматривает модератор (тестовая верификация)."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateOrgRepRequest'
+      responses:
+        '201':
+          description: Created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
+
+  /moderation/queue:
+    get:
+      operationId: listModerationQueue
+      tags: [Moderation]
+      summary: Очередь модерации (заявки, правки, жалобы)
+      description: "Доступ: moderator, admin"
+      parameters:
+        - name: type
+          in: query
+          schema:
+            $ref: '#/components/schemas/ModerationItemType'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Total-Count:
+              $ref: '#/components/headers/TotalCount'
+          content:
+            application/json:
+              schema:
                 type: array
                 items:
                   $ref: '#/components/schemas/QueueItem'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
-          description: Forbidden (только для модераторов)
+          $ref: '#/components/responses/Forbidden'
+        default:
+          $ref: '#/components/responses/InternalError'
+
+  /moderation/{type}/{id}:
+    get:
+      operationId: getModerationItem
+      tags: [Moderation]
+      summary: Заявка или жалоба с историей решений
+      description: "Доступ: moderator, admin"
+      parameters:
+        - name: type
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ModerationItemType'
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModerationItemDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/InternalError'
 
   /moderation/{type}/{id}/decision:
     post:
+      operationId: decideModeration
       tags: [Moderation]
       summary: Одобрить или отклонить заявку
-      description: "RBAC: moderator, admin"
+      description: "Доступ: moderator, admin. Повторное решение по уже обработанной заявке возвращает 409."
       parameters:
         - name: type
           in: path
           required: true
           schema:
             type: string
-            enum: [places, discounts, change-requests, org-representatives]
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
+            enum: [place, discount, change_request, org_rep_request]
+        - $ref: '#/components/parameters/Id'
       requestBody:
         required: true
         content:
@@ -734,21 +1191,27 @@ paths:
       responses:
         '200':
           description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
-          description: Forbidden (только для модераторов)
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        default:
+          $ref: '#/components/responses/InternalError'
 
   /moderation/reports/{id}/resolve:
     post:
+      operationId: resolveReport
       tags: [Moderation]
       summary: Рассмотреть жалобу пользователя
-      description: "RBAC: moderator, admin"
+      description: "Доступ: moderator, admin. Повторное решение по закрытой жалобе возвращает 409."
       parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
+        - $ref: '#/components/parameters/Id'
       requestBody:
         required: true
         content:
@@ -758,14 +1221,25 @@ paths:
       responses:
         '200':
           description: OK (жалоба закрыта)
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
-          description: Forbidden (только для модераторов)
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        default:
+          $ref: '#/components/responses/InternalError'
 
   /moderation/audit-logs:
     get:
+      operationId: listAuditLogs
       tags: [Moderation]
       summary: Журнал действий модераторов и админов
-      description: "RBAC: moderator, admin"
+      description: "Доступ: moderator, admin"
       parameters:
         - name: entity_type
           in: query
@@ -776,14 +1250,25 @@ paths:
           schema:
             type: string
             format: uuid
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
       responses:
         '200':
           description: OK (история критических действий)
+          headers:
+            X-Total-Count:
+              $ref: '#/components/headers/TotalCount'
           content:
             application/json:
               schema:
                 type: array
                 items:
                   $ref: '#/components/schemas/AuditLog'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
-          description: Forbidden (только для модераторов)
+          $ref: '#/components/responses/Forbidden'
+        default:
+          $ref: '#/components/responses/InternalError'
