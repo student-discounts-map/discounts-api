@@ -9,11 +9,16 @@ import (
 	"time"
 
 	"github.com/student-discounts-map/discounts-api/internal/config"
+	"github.com/student-discounts-map/discounts-api/internal/places"
 )
 
 const allowedOrigin = "http://localhost:3000"
 
 var discardLogger = slog.New(slog.DiscardHandler)
+
+func newTestRouter(logger *slog.Logger, cfg config.Config) http.Handler {
+	return NewRouter(logger, cfg, places.NewMemoryStore(nil))
+}
 
 func testConfig() config.Config {
 	return config.Config{
@@ -27,7 +32,7 @@ func TestSecurityHeaders(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
 
-	NewRouter(discardLogger, testConfig()).ServeHTTP(rec, req)
+	newTestRouter(discardLogger, testConfig()).ServeHTTP(rec, req)
 
 	want := map[string]string{
 		"X-Content-Type-Options":  "nosniff",
@@ -71,7 +76,7 @@ func TestCORS(t *testing.T) {
 				req.Header.Set("Access-Control-Request-Method", http.MethodPost)
 			}
 
-			NewRouter(discardLogger, testConfig()).ServeHTTP(rec, req)
+			newTestRouter(discardLogger, testConfig()).ServeHTTP(rec, req)
 
 			if rec.Code != tc.wantStatus {
 				t.Fatalf("код ответа: получили %d, ожидали %d", rec.Code, tc.wantStatus)
@@ -174,7 +179,7 @@ func TestRateLimiter(t *testing.T) {
 func TestRateLimitMiddleware(t *testing.T) {
 	cfg := testConfig()
 	cfg.RateLimitPerMinute = 1
-	router := NewRouter(discardLogger, cfg)
+	router := newTestRouter(discardLogger, cfg)
 
 	send := func(remoteAddr, forwardedFor string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, "/health", nil)

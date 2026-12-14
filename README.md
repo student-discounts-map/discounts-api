@@ -64,6 +64,12 @@ go run ./cmd/api
 mux.Handle("POST /auth/login", rateLimit(logger, newRateLimiter(5, time.Minute), loginHandler))
 ```
 
+## Список мест
+
+Метод `GET /api/v1/places` доступен без входа. Он возвращает одобренные места для карты и принимает параметры `bbox` (границы экрана в виде `minLng,minLat,maxLng,maxLat`), `category`, `q` (поиск по названию и адресу), `limit` и `offset`. Общее число найденных мест приходит в заголовке `X-Total-Count`. Неверный параметр получает ответ `400`.
+
+Пока места берутся из вымышленного тестового набора в памяти сервера, см. `internal/places/sample.go`. Когда появится база данных, набор заменит заполнение базы, а формат ответа не изменится.
+
 ## Структура проекта
 
 | Путь | Что внутри |
@@ -71,4 +77,5 @@ mux.Handle("POST /auth/login", rateLimit(logger, newRateLimiter(5, time.Minute),
 | `cmd/api` | точка входа, запуск и остановка сервера |
 | `internal/config` | чтение настроек |
 | `internal/httpapi` | маршруты и middleware |
+| `internal/places` | места, поиск и тестовые данные |
 | `DOCS` | архитектура и черновик API |
